@@ -2933,18 +2933,61 @@ $btnManualUpd.Add_Click({
     Set-AllButtonsEnabled $false
     try {
         if (Test-IsHardBlocked) { Write-UiLog "PERINGATAN: Hard Block sedang aktif. Jalankan Unblock dulu agar tombol Check for updates bisa dipakai."; return }
+        Write-UiLog "=== MENGAKTIFKAN MODE MANUAL UPDATE ONLY (3-LAPIS ANTI BALIK OTOMATIS) ==="
         if (Test-IsPaused) { Clear-PauseSettingsCore; Write-UiLog "Status Pause dibersihkan agar cek manual bisa langsung dipakai." }
+
+        # Lapis 1: Policy ADMX resmi (NoAutoUpdate=1 TANPA AUOptions agar tidak memicu background scan)
         $wuPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
         $auPol = "$wuPol\AU"
-        Ensure-RegKey $wuPol; Ensure-RegKey $auPol
-        Set-ItemProperty -Path $auPol -Name 'NoAutoUpdate'                  -Value 1 -Type DWord -Force
-        Set-ItemProperty -Path $auPol -Name 'AUOptions'                     -Value 2 -Type DWord -Force
-        Set-ItemProperty -Path $auPol -Name 'NoAutoRebootWithLoggedOnUsers' -Value 1 -Type DWord -Force
-        Set-ItemProperty -Path $auPol -Name 'AUPowerManagement'             -Value 0 -Type DWord -Force
+        $uxSet = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+        Ensure-RegKey $wuPol; Ensure-RegKey $auPol; Ensure-RegKey $uxSet
+        Remove-ItemProperty -Path $auPol -Name 'AUOptions','ScheduledInstallDay','ScheduledInstallTime' -ErrorAction SilentlyContinue
+        Set-ItemProperty -Path $auPol -Name 'NoAutoUpdate'                    -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $auPol -Name 'NoAutoRebootWithLoggedOnUsers'   -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $auPol -Name 'AlwaysAutoRebootAtScheduledTime' -Value 0 -Type DWord -Force
+        Set-ItemProperty -Path $auPol -Name 'AUPowerManagement'               -Value 0 -Type DWord -Force
+        Set-ItemProperty -Path $uxSet -Name 'AllowAutoWindowsUpdateDownloadOverMeteredNetwork' -Value 0 -Type DWord -Force
+        Set-ItemProperty -Path $uxSet -Name 'IsContinuousInnovationOptedIn'                    -Value 0 -Type DWord -Force
+
+        # Lapis 2: Nonaktifkan khusus Scheduled Task background scan via SYSTEM & segarkan cache PolicyState
+        # (Service wuauserv/UsoSvc/BITS tetap sehat agar Check for updates manual 100% jalan & WaaSMedic tidak mereset)
+        $sysManualScript = @'
+Stop-Service -Name 'UsoSvc' -Force -ErrorAction SilentlyContinue
+Stop-Service -Name 'wuauserv' -Force -ErrorAction SilentlyContinue
+$psKey = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UpdatePolicy\PolicyState'
+if (Test-Path -LiteralPath $psKey) { Remove-Item -LiteralPath $psKey -Recurse -Force -ErrorAction SilentlyContinue; $log.Add("Cache PolicyState disegarkan.") }
+
+$targets = @(
+    @{ Path='\Microsoft\Windows\WindowsUpdate\';      Name='Scheduled Start' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='Schedule Scan' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='Schedule Scan Static Task' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='Schedule Work' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='Schedule Maintenance Work' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='UpdateModelTask' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='Refresh Settings' }
+)
+$dis = 0
+foreach ($t in $targets) {
+    $obj = Get-ScheduledTask -TaskPath $t.Path -TaskName $t.Name -ErrorAction SilentlyContinue
+    if ($obj) {
+        try { Disable-ScheduledTask -TaskPath $t.Path -TaskName $t.Name -ErrorAction Stop | Out-Null; $dis++ } catch {}
+    }
+}
+$log.Add("Task background auto-scan dinonaktifkan (via SYSTEM): $dis task.")
+'@
+        foreach ($line in (Invoke-AsSystem $sysManualScript)) { Write-UiLog "  $line" }
+
+        # Pastikan service inti tetap sehat untuk cek manual on-demand
+        Set-Service -Name 'BITS'     -StartupType Manual -ErrorAction SilentlyContinue
+        Set-Service -Name 'wuauserv' -StartupType Manual -ErrorAction SilentlyContinue
+        Start-Service -Name 'UsoSvc' -ErrorAction SilentlyContinue
+
+        # Lapis 3: Terapkan policy seketika tanpa perlu restart
+        Start-Process -FilePath 'gpupdate.exe' -ArgumentList '/force' -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue
         if (Test-Path "$env:WINDIR\System32\UsoClient.exe") { Start-Process -FilePath "$env:WINDIR\System32\UsoClient.exe" -ArgumentList 'RefreshSettings' -WindowStyle Hidden -ErrorAction SilentlyContinue }
-        Write-UiLog "BERHASIL: Mode Manual Update Only aktif (NoAutoUpdate=1, AUOptions=2)."
-        Write-UiLog "Windows tidak akan cek/download update sendiri sampai Anda klik 'Check for updates' di Settings."
-        if ($script:OsEdition -match 'Home|Core') { Write-UiLog "Catatan: Pada edisi Home, gunakan juga Pause 20Y jika Windows masih mengecek otomatis." }
+
+        Write-UiLog "BERHASIL: Manual Update Only aktif (NoAutoUpdate=1 + background scan task OFF)."
+        Write-UiLog "Windows tidak akan cek/download otomatis; klik 'Check for updates' di Settings kapan pun Anda mau update."
     } catch { Write-UiLog "ERROR Manual Update: $($_.Exception.Message)" }
     finally { Refresh-AllStatus; Set-AllButtonsEnabled $true }
 })
@@ -2957,10 +3000,32 @@ $btnUnpause.Add_Click({
             $auPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
             $wuPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
             if (Test-Path $auPol) {
-                Remove-ItemProperty -Path $auPol -Name 'NoAutoUpdate','AUOptions','NoAutoRebootWithLoggedOnUsers','AUPowerManagement' -ErrorAction SilentlyContinue
+                Remove-ItemProperty -Path $auPol -Name 'NoAutoUpdate','AUOptions','NoAutoRebootWithLoggedOnUsers','AlwaysAutoRebootAtScheduledTime','AUPowerManagement' -ErrorAction SilentlyContinue
                 Remove-EmptyRegKey $auPol
             }
             if (Test-Path $wuPol) { Remove-EmptyRegKey $wuPol }
+
+            $sysResumeTasks = @'
+$targets = @(
+    @{ Path='\Microsoft\Windows\WindowsUpdate\';      Name='Scheduled Start' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='Schedule Scan' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='Schedule Scan Static Task' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='Schedule Work' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='Schedule Maintenance Work' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='UpdateModelTask' },
+    @{ Path='\Microsoft\Windows\UpdateOrchestrator\'; Name='Refresh Settings' }
+)
+$en = 0
+foreach ($t in $targets) {
+    $obj = Get-ScheduledTask -TaskPath $t.Path -TaskName $t.Name -ErrorAction SilentlyContinue
+    if ($obj) {
+        try { Enable-ScheduledTask -TaskPath $t.Path -TaskName $t.Name -ErrorAction Stop | Out-Null; $en++ } catch {}
+    }
+}
+$log.Add("Task auto-scan diaktifkan kembali: $en task.")
+'@
+            foreach ($line in (Invoke-AsSystem $sysResumeTasks)) { Write-UiLog "  $line" }
+            Start-Process -FilePath 'gpupdate.exe' -ArgumentList '/force' -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue
             if (Test-Path "$env:WINDIR\System32\UsoClient.exe") { Start-Process -FilePath "$env:WINDIR\System32\UsoClient.exe" -ArgumentList 'RefreshSettings' -WindowStyle Hidden -ErrorAction SilentlyContinue }
         }
         Write-UiLog "BERHASIL: Status Pause & Manual Only dibersihkan (kembali ke Auto Update normal)."
