@@ -1221,9 +1221,16 @@ function Restore-SecVbs {
         Title="Windows Control v4.0" Height="755" Width="835"
         MinHeight="650" MinWidth="765"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResize"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        RenderOptions.ClearTypeHint="Enabled"
         Background="#F4F4F6" Foreground="#111111" FontFamily="Segoe UI">
     <Window.Resources>
-        <DropShadowEffect x:Key="CardShadow" BlurRadius="18" ShadowDepth="2" Direction="270" Opacity="0.05" Color="#000000"/>
+        <LinearGradientBrush x:Key="CardBorderBrush" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#EAEAEE" Offset="0"/>
+            <GradientStop Color="#DDDDE4" Offset="1"/>
+        </LinearGradientBrush>
 
         <Style x:Key="PrimaryPillBtn" TargetType="Button">
             <Setter Property="Background" Value="#111111"/>
@@ -1335,12 +1342,12 @@ function Restore-SecVbs {
 
         <Style x:Key="BentoCard" TargetType="Border">
             <Setter Property="Background" Value="#FFFFFF"/>
-            <Setter Property="BorderBrush" Value="#EAEAEF"/>
-            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{StaticResource CardBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1,1,1,2"/>
             <Setter Property="CornerRadius" Value="18"/>
             <Setter Property="Padding" Value="15,12"/>
             <Setter Property="Margin" Value="5"/>
-            <Setter Property="Effect" Value="{StaticResource CardShadow}"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
         </Style>
 
         <Style x:Key="InteractiveCard" TargetType="Border" BasedOn="{StaticResource BentoCard}">
@@ -1390,7 +1397,7 @@ function Restore-SecVbs {
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" HorizontalAlignment="Left" Background="#FFFFFF" BorderBrush="#EAEAEF" BorderThickness="1" CornerRadius="14" Padding="10,5" VerticalAlignment="Center" Effect="{StaticResource CardShadow}">
+            <Border Grid.Column="0" HorizontalAlignment="Left" Background="#FFFFFF" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1,1,1,2" CornerRadius="14" Padding="10,5" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Ellipse Width="7" Height="7" Fill="#10B981" Margin="0,0,6,0" VerticalAlignment="Center"/>
                     <TextBlock x:Name="OsInfoText" Text="Detecting..." FontSize="11" FontWeight="SemiBold" Foreground="#52525B" VerticalAlignment="Center"/>
@@ -1409,11 +1416,11 @@ function Restore-SecVbs {
             </Border>
 
             <Button Grid.Column="2" x:Name="RefreshBtn" HorizontalAlignment="Right" VerticalAlignment="Center" Cursor="Hand"
-                    Background="#FFFFFF" BorderBrush="#EAEAEF" BorderThickness="1" Padding="12,5">
+                    Background="#FFFFFF" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1,1,1,2" Padding="12,5">
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="14" Padding="{TemplateBinding Padding}" Effect="{StaticResource CardShadow}">
+                                CornerRadius="14" Padding="{TemplateBinding Padding}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Path Data="M20,12 A8,8 0 1,1 17.5,6.2 L20,8.5 M20,4 V8.5 H15.5"
                                       Stroke="#18181B" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
@@ -2080,7 +2087,7 @@ function Restore-SecVbs {
         </Grid>
 
         <!-- ACTIVITY LOG BAR -->
-        <Border Grid.Row="3" Background="#FFFFFF" BorderBrush="#EAEAEF" BorderThickness="1" CornerRadius="16" Padding="14,8" Margin="5,0,5,0" Effect="{StaticResource CardShadow}">
+        <Border Grid.Row="3" Background="#FFFFFF" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1,1,1,2" CornerRadius="16" Padding="14,8" Margin="5,0,5,0">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
