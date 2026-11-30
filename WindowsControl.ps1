@@ -1020,19 +1020,29 @@ function Invoke-MpPrefSafe([hashtable]$Params) {
 function Invoke-SecCpuThrottle {
     $scanPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Scan'
     Ensure-RegKey $scanPol
-    Set-ItemProperty -Path $scanPol -Name 'AvgCPULoadFactor'             -Value 15 -Type DWord -Force -ErrorAction SilentlyContinue
+    Set-ItemProperty -Path $scanPol -Name 'AvgCPULoadFactor'              -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
     Set-ItemProperty -Path $scanPol -Name 'DisableCpuThrottleOnIdleScans' -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
-    Set-ItemProperty -Path $scanPol -Name 'ThrottleForScheduledScanOnly' -Value 0  -Type DWord -Force -ErrorAction SilentlyContinue
+    Set-ItemProperty -Path $scanPol -Name 'ThrottleForScheduledScanOnly'  -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
 
-    $ok = Invoke-MpPrefSafe @{
-        ScanAvgCPULoadFactor          = 15
+    $okOther = Invoke-MpPrefSafe @{
         EnableLowCpuPriority          = $true
         ThrottleForScheduledScanOnly  = $false
         DisableCpuThrottleOnIdleScans = $false
         EnableFullScanOnBatteryPower  = $false
     }
-    if ($ok) { Write-UiLog "  [OK] CPU Defender dibatasi 15%, Low CPU Priority aktif, berlaku untuk semua scan (Real-Time Protection tetap ON)." }
-    else     { Write-UiLog "  [POLICY] Policy limit CPU Defender 15% disimpan ke Registry (aktif otomatis saat WinDefend berjalan)." }
+    $okCpu1 = Invoke-MpPrefSafe @{ ScanAvgCPULoadFactor = 1 }
+    if ($okCpu1) {
+        Write-UiLog "  [OK] CPU Defender disetel ke 1% + Low CPU Priority aktif untuk semua scan (Real-Time Protection tetap ON)."
+    } elseif ($okOther) {
+        $okCpu5 = Invoke-MpPrefSafe @{ ScanAvgCPULoadFactor = 5 }
+        if ($okCpu5) {
+            Write-UiLog "  [OK] Policy CPU disetel 1% (mesin Defender aktif di batas minimum resmi 5%) + Low CPU Priority aktif."
+        } else {
+            Write-UiLog "  [POLICY] Policy limit CPU Defender 1% disimpan ke Registry + Low CPU Priority aktif."
+        }
+    } else {
+        Write-UiLog "  [POLICY] Policy limit CPU Defender 1% disimpan ke Registry (aktif otomatis saat WinDefend berjalan)."
+    }
 }
 
 function Restore-SecCpuThrottle {
@@ -1504,12 +1514,13 @@ function Restore-SecVbs {
                                 </Border>
                             </DockPanel>
                             <StackPanel Grid.Row="1" Margin="0,7,0,10">
-                                <TextBlock Text="Pause Update" FontSize="14" FontWeight="Bold" Foreground="#111111"/>
-                                <TextBlock Text="Tunda update 20 tahun tanpa banner organisasi. Bisa di-resume kapan saja lewat Settings." FontSize="11" Foreground="#71717A" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                <TextBlock Text="Pause &amp; Manual Update" FontSize="14" FontWeight="Bold" Foreground="#111111"/>
+                                <TextBlock Text="Tunda 20 tahun, atau Manual Only agar Windows tidak cek/download otomatis sampai Anda klik Check for updates." FontSize="11" Foreground="#71717A" Margin="0,2,0,0" TextWrapping="Wrap"/>
                             </StackPanel>
                             <StackPanel Grid.Row="2" Orientation="Horizontal">
-                                <Button x:Name="BtnPause" Content="Pause 20Y" Style="{StaticResource PrimaryPillBtn}" Margin="0,0,7,0"/>
-                                <Button x:Name="BtnUnpause" Content="Resume" Style="{StaticResource SecondaryPillBtn}"/>
+                                <Button x:Name="BtnPause"     Content="Pause 20Y"   Style="{StaticResource PrimaryPillBtn}" Margin="0,0,6,0"/>
+                                <Button x:Name="BtnManualUpd" Content="Manual Only" Style="{StaticResource SecondaryPillBtn}" Margin="0,0,6,0"/>
+                                <Button x:Name="BtnUnpause"   Content="Resume"      Style="{StaticResource SecondaryPillBtn}"/>
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -1896,10 +1907,10 @@ function Restore-SecVbs {
                             </DockPanel>
                             <StackPanel Grid.Row="1" Margin="0,7,0,10">
                                 <TextBlock Text="CPU &amp; Scan Throttling" FontSize="14" FontWeight="Bold" Foreground="#111111"/>
-                                <TextBlock Text="Batasi CPU Defender ke 15% (default 50%), aktifkan Low CPU Priority untuk semua scan agar PC tidak lag." FontSize="11" Foreground="#71717A" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                <TextBlock Text="Batasi CPU Defender ke 1% (min. mesin 5%, default 50%), aktifkan Low CPU Priority untuk semua scan." FontSize="11" Foreground="#71717A" Margin="0,2,0,0" TextWrapping="Wrap"/>
                             </StackPanel>
                             <StackPanel Grid.Row="2" Orientation="Horizontal">
-                                <Button x:Name="BtnSecCpuApply" Content="Limit 15%" Style="{StaticResource PrimaryPillBtn}" Margin="0,0,7,0"/>
+                                <Button x:Name="BtnSecCpuApply" Content="Limit 1%" Style="{StaticResource PrimaryPillBtn}" Margin="0,0,7,0"/>
                                 <Button x:Name="BtnSecCpuReset" Content="Default" Style="{StaticResource SecondaryPillBtn}"/>
                             </StackPanel>
                         </Grid>
@@ -2157,7 +2168,7 @@ $targetPill       = $window.FindName('TargetPill');    $targetBadge      = $wind
 $orgPill          = $window.FindName('OrgPill');       $orgBadge         = $window.FindName('OrgBadge')
 $targetVerBox     = $window.FindName('TargetVerBox');  $chkDeepPolicy    = $window.FindName('ChkDeepPolicy')
 $btnSecApply      = $window.FindName('BtnSecApply');   $btnSecReset      = $window.FindName('BtnSecReset')
-$btnPause         = $window.FindName('BtnPause');      $btnUnpause       = $window.FindName('BtnUnpause')
+$btnPause         = $window.FindName('BtnPause');      $btnManualUpd     = $window.FindName('BtnManualUpd'); $btnUnpause = $window.FindName('BtnUnpause')
 $btnHardBlock     = $window.FindName('BtnHardBlock');  $btnHardUnblock   = $window.FindName('BtnHardUnblock')
 $btnDisableDriver = $window.FindName('BtnDisableDriver'); $btnEnableDriver = $window.FindName('BtnEnableDriver')
 $btnTargetLock    = $window.FindName('BtnTargetLock'); $btnTargetReset   = $window.FindName('BtnTargetReset')
@@ -2484,7 +2495,7 @@ function Set-AllButtonsEnabled([bool]$State) {
         $refreshBtn,$clearLogBtn,
         $tabUpdatesBtn,$tabCleaningBtn,$tabRepairBtn,$tabSecurityBtn,$tabRemoveAiBtn,
         $btnSecOptAll,$btnSecDefAll,$btnNukeAllAi,$btnRestoreAllAi,
-        $btnSecApply,$btnSecReset,$btnPause,$btnUnpause,
+        $btnSecApply,$btnSecReset,$btnPause,$btnManualUpd,$btnUnpause,
         $btnHardBlock,$btnHardUnblock,$btnDisableDriver,$btnEnableDriver,
         $btnTargetLock,$btnTargetReset,$btnFactoryReset,$chkDeepPolicy,
         $btnStartClean,
@@ -2622,8 +2633,8 @@ function Refresh-SecurityStatus {
 
     # 1. CPU & Scan Throttling
     $cpuVal = if ($p -and $null -ne $p.ScanAvgCPULoadFactor) { [int]$p.ScanAvgCPULoadFactor } elseif ($scanPol -and $null -ne $scanPol.AvgCPULoadFactor) { [int]$scanPol.AvgCPULoadFactor } else { 50 }
-    $lowPri = if ($p) { [bool]$p.EnableLowCpuPriority } else { ($scanPol -and $scanPol.AvgCPULoadFactor -le 20) }
-    if ($cpuVal -gt 0 -and $cpuVal -le 20 -and $lowPri) {
+    $lowPri = if ($p) { [bool]$p.EnableLowCpuPriority } else { ($scanPol -and $scanPol.AvgCPULoadFactor -le 5) }
+    if ($cpuVal -gt 0 -and $cpuVal -le 5 -and $lowPri) {
         Set-PillBadge $secCpuPill $secCpuBadge "Throttled ($cpuVal%)" '#ECFDF5' '#059669'
     } elseif ($cpuVal -gt 0 -and $cpuVal -lt 50) {
         Set-PillBadge $secCpuPill $secCpuBadge "Partial ($cpuVal%)" '#FFFBEB' '#D97706'
@@ -2716,8 +2727,10 @@ function Refresh-AllStatus([switch]$LogOrgSources) {
         Set-PillBadge $secPill $secBadge "Partial (${fDays}d / ${qDays}d)" '#FFFBEB' '#D97706'
     } else { Set-PillBadge $secPill $secBadge "Off" '#F4F4F5' '#71717A' }
 
+    $isManualOnly = (-not $isHardBlocked) -and ($auPol.NoAutoUpdate -eq 1)
     if ($isPaused) { Set-PillBadge $pausePill $pauseBadge ("Until " + $ux.PauseUpdatesExpiryTime.Substring(0, [Math]::Min(10, $ux.PauseUpdatesExpiryTime.Length))) '#FFFBEB' '#D97706' }
-    else { Set-PillBadge $pausePill $pauseBadge "Normal" '#ECFDF5' '#059669' }
+    elseif ($isManualOnly) { Set-PillBadge $pausePill $pauseBadge "Manual Only" '#EFF6FF' '#2563EB' }
+    else { Set-PillBadge $pausePill $pauseBadge "Auto (Normal)" '#ECFDF5' '#059669' }
 
     if ($isHardBlocked) { Set-PillBadge $blockPill $blockBadge "Locked" '#FEF2F2' '#DC2626' }
     else { Set-PillBadge $blockPill $blockBadge "Off" '#F4F4F5' '#71717A' }
@@ -2916,10 +2929,43 @@ $btnPause.Add_Click({
     finally { Refresh-AllStatus; Set-AllButtonsEnabled $true }
 })
 
+$btnManualUpd.Add_Click({
+    Set-AllButtonsEnabled $false
+    try {
+        if (Test-IsHardBlocked) { Write-UiLog "PERINGATAN: Hard Block sedang aktif. Jalankan Unblock dulu agar tombol Check for updates bisa dipakai."; return }
+        if (Test-IsPaused) { Clear-PauseSettingsCore; Write-UiLog "Status Pause dibersihkan agar cek manual bisa langsung dipakai." }
+        $wuPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+        $auPol = "$wuPol\AU"
+        Ensure-RegKey $wuPol; Ensure-RegKey $auPol
+        Set-ItemProperty -Path $auPol -Name 'NoAutoUpdate'                  -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $auPol -Name 'AUOptions'                     -Value 2 -Type DWord -Force
+        Set-ItemProperty -Path $auPol -Name 'NoAutoRebootWithLoggedOnUsers' -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $auPol -Name 'AUPowerManagement'             -Value 0 -Type DWord -Force
+        if (Test-Path "$env:WINDIR\System32\UsoClient.exe") { Start-Process -FilePath "$env:WINDIR\System32\UsoClient.exe" -ArgumentList 'RefreshSettings' -WindowStyle Hidden -ErrorAction SilentlyContinue }
+        Write-UiLog "BERHASIL: Mode Manual Update Only aktif (NoAutoUpdate=1, AUOptions=2)."
+        Write-UiLog "Windows tidak akan cek/download update sendiri sampai Anda klik 'Check for updates' di Settings."
+        if ($script:OsEdition -match 'Home|Core') { Write-UiLog "Catatan: Pada edisi Home, gunakan juga Pause 20Y jika Windows masih mengecek otomatis." }
+    } catch { Write-UiLog "ERROR Manual Update: $($_.Exception.Message)" }
+    finally { Refresh-AllStatus; Set-AllButtonsEnabled $true }
+})
+
 $btnUnpause.Add_Click({
     Set-AllButtonsEnabled $false
-    try { Clear-PauseSettingsCore; Write-UiLog "BERHASIL: Status Pause dihapus bersih." }
-    catch { Write-UiLog "ERROR Unpause: $($_.Exception.Message)" }
+    try {
+        Clear-PauseSettingsCore
+        if (-not (Test-IsHardBlocked)) {
+            $auPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+            $wuPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+            if (Test-Path $auPol) {
+                Remove-ItemProperty -Path $auPol -Name 'NoAutoUpdate','AUOptions','NoAutoRebootWithLoggedOnUsers','AUPowerManagement' -ErrorAction SilentlyContinue
+                Remove-EmptyRegKey $auPol
+            }
+            if (Test-Path $wuPol) { Remove-EmptyRegKey $wuPol }
+            if (Test-Path "$env:WINDIR\System32\UsoClient.exe") { Start-Process -FilePath "$env:WINDIR\System32\UsoClient.exe" -ArgumentList 'RefreshSettings' -WindowStyle Hidden -ErrorAction SilentlyContinue }
+        }
+        Write-UiLog "BERHASIL: Status Pause & Manual Only dibersihkan (kembali ke Auto Update normal)."
+    }
+    catch { Write-UiLog "ERROR Resume: $($_.Exception.Message)" }
     finally { Refresh-AllStatus; Set-AllButtonsEnabled $true }
 })
 
@@ -3379,7 +3425,7 @@ $btnSecDefAll.Add_Click({
 
 $btnSecCpuApply.Add_Click({
     Set-AllButtonsEnabled $false
-    try { Write-UiLog "=== CPU & SCAN THROTTLING (15% + LOW PRIORITY) ==="; Invoke-SecCpuThrottle }
+    try { Write-UiLog "=== CPU & SCAN THROTTLING (TARGET 1% / MIN 5% + LOW PRIORITY) ==="; Invoke-SecCpuThrottle }
     catch { Write-UiLog "ERROR CPU Throttle: $($_.Exception.Message)" }
     finally { Refresh-SecurityStatus; Set-AllButtonsEnabled $true }
 })
