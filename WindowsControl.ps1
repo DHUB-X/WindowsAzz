@@ -93,12 +93,19 @@ $script:LastWriter  = $null
 $script:SessWriter  = $null
 $script:LogLock     = New-Object object
 
-$script:HardSvcs    = @('wuauserv', 'UsoSvc', 'WaaSMedicSvc', 'DoSvc', 'uhssvc')
-$script:IfeoTargets = @(
+$script:HardSvcs        = @('wuauserv', 'UsoSvc', 'WaaSMedicSvc', 'DoSvc', 'uhssvc')
+$script:HardLockSvcs    = @('WaaSMedicSvc', 'uhssvc')
+$script:IfeoTargets     = @(
     'UsoClient.exe',
     'MusNotification.exe',
     'MusNotificationUx.exe',
     'MoUsoCoreWorker.exe',
+    'WaaSMedicAgent.exe',
+    'SIHClient.exe'
+)
+$script:HardIfeoTargets = @(
+    'MusNotification.exe',
+    'MusNotificationUx.exe',
     'WaaSMedicAgent.exe',
     'SIHClient.exe'
 )
@@ -647,7 +654,9 @@ function Get-ManagedByOrgSources {
         }
     }
     $ws = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore' -Name 'AutoDownload' -ErrorAction SilentlyContinue
-    if ($null -ne $ws) { $found.Add('Policies\WindowsStore (AutoDownload)') }
+    if ($null -ne $ws) { $found.Add('HKLM Policies\WindowsStore (AutoDownload)') }
+    $wsCu = Get-ItemProperty -Path 'HKCU:\SOFTWARE\Policies\Microsoft\WindowsStore' -Name 'AutoDownload' -ErrorAction SilentlyContinue
+    if ($null -ne $wsCu) { $found.Add('HKCU Policies\WindowsStore (AutoDownload)') }
     $pm = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\Update' -ErrorAction SilentlyContinue
     if ($pm -and ($null -ne $pm.ExcludeWUDriversInQualityUpdate -or $null -ne $pm.DisableOSUpgrade -or $null -ne $pm.DisableUpdateService)) {
         $found.Add('PolicyManager\current\device\Update')
@@ -1541,7 +1550,7 @@ function Restore-SecVbs {
                             </DockPanel>
                             <StackPanel Grid.Row="1" Margin="0,7,0,10">
                                 <TextBlock Text="Hard Block" FontSize="14" FontWeight="Bold" Foreground="#111111"/>
-                                <TextBlock Text="Lockdown 5-lapis: service, ACL, task SYSTEM, fake WSUS &amp; IFEO trap. Matikan total." FontSize="11" Foreground="#71717A" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                <TextBlock Text="Blokir total OS Update (WSUS Class Routing, Pause 20Y, Task &amp; Medic Lock) - MS Store tetap lancar." FontSize="11" Foreground="#71717A" Margin="0,2,0,0" TextWrapping="Wrap"/>
                             </StackPanel>
                             <StackPanel Grid.Row="2" Orientation="Horizontal">
                                 <Button x:Name="BtnHardBlock" Content="Hard Block" Style="{StaticResource PrimaryPillBtn}" Background="#DC2626" Margin="0,0,7,0"/>
@@ -1827,7 +1836,7 @@ function Restore-SecVbs {
                             </DockPanel>
                             <StackPanel Grid.Row="1" Margin="0,7,0,10">
                                 <TextBlock Text="Microsoft Store Repair" FontSize="14" FontWeight="Bold" Foreground="#111111"/>
-                                <TextBlock Text="Bersihkan cache Store &amp; re-register paket Microsoft Store jika gagal buka atau error download." FontSize="11" Foreground="#71717A" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                <TextBlock Text="Perbaiki Store macet/muter: buka blokir policy, pulihkan service &amp; DO cache, WSReset &amp; re-register." FontSize="11" Foreground="#71717A" Margin="0,2,0,0" TextWrapping="Wrap"/>
                             </StackPanel>
                             <StackPanel Grid.Row="2" Orientation="Horizontal">
                                 <Button x:Name="BtnStoreRepair" Content="Repair Store" Style="{StaticResource PrimaryPillBtn}"/>
@@ -2602,10 +2611,45 @@ function Refresh-DiskStatsUI {
 }
 
 function Test-IsHardBlocked {
+    $wuStart   = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\wuauserv' -Name Start -ErrorAction SilentlyContinue).Start
+    $waasStart = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WaaSMedicSvc' -Name Start -ErrorAction SilentlyContinue).Start
+    $ifeoOld   = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\UsoClient.exe' -Name Debugger -ErrorAction SilentlyContinue).Debugger
+    $ifeoNew   = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\WaaSMedicAgent.exe' -Name Debugger -ErrorAction SilentlyContinue).Debugger
+    $wsus      = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -Name UseWUServer -ErrorAction SilentlyContinue).UseWUServer
+    return (($wuStart -eq 4) -or ($waasStart -eq 4) -or ($null -ne $ifeoOld) -or ($null -ne $ifeoNew) -or ($wsus -eq 1))
+}
+
+function Test-IsStoreBlockedByWu {
     $wuStart = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\wuauserv' -Name Start -ErrorAction SilentlyContinue).Start
-    $ifeo    = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\UsoClient.exe' -Name Debugger -ErrorAction SilentlyContinue).Debugger
-    $wsus    = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -Name UseWUServer -ErrorAction SilentlyContinue).UseWUServer
-    return (($wuStart -eq 4) -or ($null -ne $ifeo) -or ($wsus -eq 1))
+    $doStart = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\DoSvc' -Name Start -ErrorAction SilentlyContinue).Start
+    $wuPol   = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -ErrorAction SilentlyContinue
+    $auPol   = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -ErrorAction SilentlyContinue
+    if ($wuStart -eq 4 -or $doStart -eq 4) { return $true }
+    if ($wuPol -and ($wuPol.DoNotConnectToWindowsUpdateInternetLocations -eq 1 -or $wuPol.DisableWindowsUpdateAccess -eq 1 -or $wuPol.DisableDualScan -eq 1)) { return $true }
+    if ($auPol -and $auPol.UseWUServer -eq 1) {
+        $storeRouted = ($auPol.UseUpdateClassPolicySource -eq 1) -and ($wuPol -and $wuPol.SetPolicyDrivenUpdateSourceForOtherUpdates -eq 0)
+        if (-not $storeRouted) { return $true }
+    }
+    return $false
+}
+
+function Set-Pause20YCore {
+    $nowUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $endUtc = (Get-Date).ToUniversalTime().AddDays(7300).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $uxPath = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'; $polPath = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UpdatePolicy\Settings'
+    Ensure-RegKey $uxPath; Ensure-RegKey $polPath
+    Set-ItemProperty -Path $uxPath  -Name 'FlightSettingsMaxPauseDays'     -Value 7500    -Type DWord  -Force
+    Set-ItemProperty -Path $uxPath  -Name 'PauseFeatureUpdatesStartTime'   -Value $nowUtc -Type String -Force
+    Set-ItemProperty -Path $uxPath  -Name 'PauseFeatureUpdatesEndTime'     -Value $endUtc -Type String -Force
+    Set-ItemProperty -Path $uxPath  -Name 'PauseQualityUpdatesStartTime'   -Value $nowUtc -Type String -Force
+    Set-ItemProperty -Path $uxPath  -Name 'PauseQualityUpdatesEndTime'     -Value $endUtc -Type String -Force
+    Set-ItemProperty -Path $uxPath  -Name 'PauseUpdatesStartTime'          -Value $nowUtc -Type String -Force
+    Set-ItemProperty -Path $uxPath  -Name 'PauseUpdatesExpiryTime'         -Value $endUtc -Type String -Force
+    Set-ItemProperty -Path $polPath -Name 'PausedFeatureStatus'            -Value 1       -Type DWord  -Force
+    Set-ItemProperty -Path $polPath -Name 'PausedQualityStatus'            -Value 1       -Type DWord  -Force
+    Set-ItemProperty -Path $polPath -Name 'PausedFeatureDate'              -Value $nowUtc -Type String -Force
+    Set-ItemProperty -Path $polPath -Name 'PausedQualityDate'              -Value $nowUtc -Type String -Force
+    return $endUtc
 }
 
 function Test-IsPaused {
@@ -2728,12 +2772,16 @@ function Refresh-AllStatus([switch]$LogOrgSources) {
     } else { Set-PillBadge $secPill $secBadge "Off" '#F4F4F5' '#71717A' }
 
     $isManualOnly = (-not $isHardBlocked) -and ($auPol.NoAutoUpdate -eq 1)
-    if ($isPaused -and $isManualOnly) { Set-PillBadge $pausePill $pauseBadge ("Manual + " + $ux.PauseUpdatesExpiryTime.Substring(0, [Math]::Min(10, $ux.PauseUpdatesExpiryTime.Length))) '#FFFBEB' '#D97706' }
+    if ($isHardBlocked) { Set-PillBadge $pausePill $pauseBadge "Hard Blocked" '#FEF2F2' '#DC2626' }
+    elseif ($isPaused -and $isManualOnly) { Set-PillBadge $pausePill $pauseBadge ("Manual + " + $ux.PauseUpdatesExpiryTime.Substring(0, [Math]::Min(10, $ux.PauseUpdatesExpiryTime.Length))) '#FFFBEB' '#D97706' }
     elseif ($isPaused) { Set-PillBadge $pausePill $pauseBadge ("Until " + $ux.PauseUpdatesExpiryTime.Substring(0, [Math]::Min(10, $ux.PauseUpdatesExpiryTime.Length))) '#FFFBEB' '#D97706' }
     elseif ($isManualOnly) { Set-PillBadge $pausePill $pauseBadge "Manual Only" '#EFF6FF' '#2563EB' }
     else { Set-PillBadge $pausePill $pauseBadge "Auto (Normal)" '#ECFDF5' '#059669' }
 
-    if ($isHardBlocked) { Set-PillBadge $blockPill $blockBadge "Locked" '#FEF2F2' '#DC2626' }
+    if ($isHardBlocked) {
+        if (Test-IsStoreBlockedByWu) { Set-PillBadge $blockPill $blockBadge "Locked (Legacy)" '#FEF2F2' '#DC2626' }
+        else { Set-PillBadge $blockPill $blockBadge "Locked (Store OK)" '#FEF2F2' '#DC2626' }
+    }
     else { Set-PillBadge $blockPill $blockBadge "Off" '#F4F4F5' '#71717A' }
 
     if (($wuPol.ExcludeWUDriversInQualityUpdate -eq 1) -or ($drvSrc.SearchOrderConfig -eq 0)) { Set-PillBadge $driverPill $driverBadge "Blocked" '#F5F3FF' '#7C3AED' }
@@ -2760,8 +2808,163 @@ function Refresh-AllStatus([switch]$LogOrgSources) {
 }
 
 # ============================================================================
-# CORE UNBLOCK (UPDATES)
+# CORE STORE-SAFE PIPELINE & UNBLOCK (UPDATES)
 # ============================================================================
+function Restore-ServiceAclSafe([string]$SvcName, $BackupObj) {
+    $regSub = "SYSTEM\CurrentControlSet\Services\$SvcName"
+    try {
+        $curAcl = Get-Acl -Path "HKLM:\$regSub" -ErrorAction SilentlyContinue
+        if ($curAcl -and (-not $curAcl.AreAccessRulesProtected)) { return }
+        $rk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($regSub, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::ChangePermissions)
+        if ($rk) {
+            $acl = New-Object System.Security.AccessControl.RegistrySecurity
+            if ($BackupObj -and $BackupObj.Services.$SvcName -and $BackupObj.Services.$SvcName.Sddl) {
+                $acl.SetSecurityDescriptorSddlForm($BackupObj.Services.$SvcName.Sddl, [System.Security.AccessControl.AccessControlSections]::Access)
+            } else {
+                $acl.SetSecurityDescriptorSddlForm('D:AI(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)(A;CI;KR;;;AC)', [System.Security.AccessControl.AccessControlSections]::Access)
+                $acl.SetAccessRuleProtection($false, $false)
+            }
+            $rk.SetAccessControl($acl)
+            $rk.Close()
+        }
+    } catch {}
+}
+
+function Ensure-StoreDownloadPipeline {
+    param(
+        [string]$UsoStart = 'demand',
+        [switch]$KeepWsusClassRouting,
+        [switch]$RestartQueue,
+        [switch]$ClearDoCache,
+        [switch]$StartWu
+    )
+    $wuPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+    $auPol = "$wuPol\AU"
+
+    # 1. Bersihkan policy WU/Store yang memblokir koneksi Microsoft Store
+    if (Test-Path -LiteralPath $wuPol) {
+        Remove-ItemProperty -Path $wuPol -Name 'DoNotConnectToWindowsUpdateInternetLocations','DisableWindowsUpdateAccess','DisableDualScan','SetDisableUXWUAccess' -ErrorAction SilentlyContinue
+        if (-not $KeepWsusClassRouting) {
+            $wsUrl = (Get-ItemProperty -Path $wuPol -Name 'WUServer' -ErrorAction SilentlyContinue).WUServer
+            $useWs = (Get-ItemProperty -Path $auPol -Name 'UseWUServer' -ErrorAction SilentlyContinue).UseWUServer
+            if (($useWs -eq 1) -or ($wsUrl -match '127\.0\.0\.1|localhost')) {
+                Remove-ItemProperty -Path $wuPol -Name 'WUServer','WUStatusServer','UpdateServiceUrlAlternate','SetPolicyDrivenUpdateSourceForFeatureUpdates','SetPolicyDrivenUpdateSourceForQualityUpdates','SetPolicyDrivenUpdateSourceForDriverUpdates','SetPolicyDrivenUpdateSourceForOtherUpdates' -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $auPol) {
+                    Remove-ItemProperty -Path $auPol -Name 'UseWUServer','UseUpdateClassPolicySource' -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+    $cuWuPol = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\WindowsUpdate'
+    if (Test-Path -LiteralPath $cuWuPol) {
+        Remove-ItemProperty -Path $cuWuPol -Name 'DisableWindowsUpdateAccess' -ErrorAction SilentlyContinue
+        Remove-EmptyRegKey $cuWuPol
+    }
+    foreach ($sp in @('HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore','HKCU:\SOFTWARE\Policies\Microsoft\WindowsStore')) {
+        if (Test-Path -LiteralPath $sp) {
+            Remove-ItemProperty -Path $sp -Name 'RemoveWindowsStore','DisableStoreApps' -ErrorAction SilentlyContinue
+            Remove-EmptyRegKey $sp
+        }
+    }
+
+    # Pastikan rute Store (OtherUpdates=0) aktif jika mode Fake WSUS dipertahankan
+    if ($KeepWsusClassRouting) {
+        Ensure-RegKey $wuPol; Ensure-RegKey $auPol
+        Set-ItemProperty -Path $auPol -Name 'UseUpdateClassPolicySource'                    -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $wuPol -Name 'SetPolicyDrivenUpdateSourceForOtherUpdates'    -Value 0 -Type DWord -Force
+    }
+
+    # 2. Bersihkan IFEO trap lama yang mengganggu WUA / Store
+    foreach ($exe in @('UsoClient.exe','MoUsoCoreWorker.exe')) {
+        $ip = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$exe"
+        if (Test-Path -LiteralPath $ip) {
+            Remove-ItemProperty -Path $ip -Name 'Debugger' -ErrorAction SilentlyContinue
+            Remove-EmptyRegKey $ip
+        }
+    }
+
+    # 3. Buka kunci ACL service wajib Store bila sempat terkunci oleh Hard Block lama
+    $bk = if (Test-Path -LiteralPath $script:BackupFile) { Get-Content -LiteralPath $script:BackupFile -Raw | ConvertFrom-Json } else { $null }
+    foreach ($s in @('wuauserv','UsoSvc','DoSvc','BITS','InstallService','ClipSVC','CryptSvc','LicenseManager')) {
+        Restore-ServiceAclSafe -SvcName $s -BackupObj $bk
+    }
+
+    # 4. Sinkronkan Registry + SCM (sc.exe config), bersihkan PolicyState, aktifkan task InstallService
+    $usoSc  = if ($UsoStart -ieq 'auto') { 'auto' } else { 'demand' }
+    $usoReg = if ($UsoStart -ieq 'auto') { 2 } else { 3 }
+    $doClearFlag = if ($ClearDoCache) { '$true' } else { '$false' }
+    $doRestartFlag = if ($RestartQueue) { '$true' } else { '$false' }
+    $doStartWuFlag = if ($StartWu) { '$true' } else { '$false' }
+
+    $sysStoreScript = @"
+`$usoSc = '$usoSc'
+`$usoReg = $usoReg
+`$clearDo = $doClearFlag
+`$restartQ = $doRestartFlag
+`$startWu = $doStartWuFlag
+`$svcMap = @(
+    @{ Name='wuauserv';       Reg=3; Sc='demand' },
+    @{ Name='DoSvc';          Reg=3; Sc='demand' },
+    @{ Name='BITS';           Reg=3; Sc='demand' },
+    @{ Name='UsoSvc';         Reg=`$usoReg; Sc=`$usoSc },
+    @{ Name='InstallService'; Reg=3; Sc='demand' },
+    @{ Name='ClipSVC';        Reg=3; Sc='demand' },
+    @{ Name='CryptSvc';       Reg=2; Sc='auto'   },
+    @{ Name='LicenseManager'; Reg=3; Sc='demand' }
+)
+foreach (`$item in `$svcMap) {
+    `$n = `$item.Name
+    `$p = "HKLM:\SYSTEM\CurrentControlSet\Services\`$n"
+    if (-not (Test-Path -LiteralPath `$p)) { continue }
+    try {
+        `$cur = (Get-ItemProperty -Path `$p -Name 'Start' -ErrorAction SilentlyContinue).Start
+        if (`$cur -eq 4 -or (`$n -eq 'UsoSvc' -and `$cur -ne `$item.Reg) -or (`$n -eq 'CryptSvc' -and `$cur -ne 2)) {
+            Set-ItemProperty -Path `$p -Name 'Start' -Value `$item.Reg -Type DWord -Force -ErrorAction SilentlyContinue
+            & sc.exe config `$n 'start=' `$item.Sc 2>&1 | Out-Null
+        }
+    } catch {}
+}
+if (`$restartQ) {
+    foreach (`$rs in @('InstallService','DoSvc','UsoSvc','wuauserv','BITS')) {
+        Stop-Service -Name `$rs -Force -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Milliseconds 500
+} else {
+    Stop-Service -Name 'UsoSvc' -Force -ErrorAction SilentlyContinue
+}
+`$psKey = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UpdatePolicy\PolicyState'
+if (Test-Path -LiteralPath `$psKey) {
+    Remove-Item -LiteralPath `$psKey -Recurse -Force -ErrorAction SilentlyContinue
+}
+if (`$clearDo) {
+    try { Delete-DeliveryOptimizationCache -Force -ErrorAction SilentlyContinue | Out-Null } catch {}
+    `$doDir = Join-Path `$env:WINDIR 'SoftwareDistribution\DeliveryOptimization'
+    if (Test-Path -LiteralPath `$doDir) {
+        Get-ChildItem -LiteralPath `$doDir -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+`$itCnt = 0
+Get-ScheduledTask -TaskPath '\Microsoft\Windows\InstallService\' -ErrorAction SilentlyContinue | ForEach-Object {
+    if (`$_.State -eq 'Disabled') {
+        try { Enable-ScheduledTask -TaskPath `$_.TaskPath -TaskName `$_.TaskName -ErrorAction Stop | Out-Null; `$itCnt++ } catch {}
+    }
+}
+foreach (`$ss in @('CryptSvc','DoSvc','InstallService')) {
+    Start-Service -Name `$ss -ErrorAction SilentlyContinue
+}
+if (`$restartQ) {
+    Start-Service -Name 'BITS' -ErrorAction SilentlyContinue
+}
+if (`$startWu) {
+    Start-Service -Name 'wuauserv' -ErrorAction SilentlyContinue
+}
+if (`$usoSc -eq 'auto') { Start-Service -Name 'UsoSvc' -ErrorAction SilentlyContinue }
+`$log.Add("Pipeline Microsoft Store sehat (wuauserv/DoSvc/BITS/InstallService OK, InstallService tasks dipulihkan: `$itCnt).")
+"@
+    foreach ($line in (Invoke-AsSystem $sysStoreScript)) { Write-UiLog "  $line" }
+    Start-Process -FilePath 'gpupdate.exe' -ArgumentList '/force' -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue
+}
+
 function Invoke-HardUnblockCore {
     foreach ($exe in $script:IfeoTargets) {
         $ip = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$exe"
@@ -2772,38 +2975,35 @@ function Invoke-HardUnblockCore {
     $wuPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'; $auPol = "$wuPol\AU"
     if (Test-Path $auPol) { Remove-Item -Path $auPol -Recurse -Force -ErrorAction SilentlyContinue }
     if (Test-Path $wuPol) {
-        Remove-ItemProperty -Path $wuPol -Name 'WUServer','WUStatusServer','UpdateServiceUrlAlternate','DoNotConnectToWindowsUpdateInternetLocations','DisableWindowsUpdateAccess','SetDisableUXWUAccess','DisableOSUpgrade','DisableDualScan' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $wuPol -Name 'WUServer','WUStatusServer','UpdateServiceUrlAlternate','DoNotConnectToWindowsUpdateInternetLocations','DisableWindowsUpdateAccess','SetDisableUXWUAccess','DisableOSUpgrade','DisableDualScan','SetPolicyDrivenUpdateSourceForFeatureUpdates','SetPolicyDrivenUpdateSourceForQualityUpdates','SetPolicyDrivenUpdateSourceForDriverUpdates','SetPolicyDrivenUpdateSourceForOtherUpdates' -ErrorAction SilentlyContinue
         Remove-EmptyRegKey $wuPol
     }
 
     $bk = if (Test-Path -LiteralPath $script:BackupFile) { Get-Content -LiteralPath $script:BackupFile -Raw | ConvertFrom-Json } else { $null }
-    $fallbackSddl = 'D:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)'
     foreach ($s in $script:HardSvcs) {
-        try {
-            $rk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\CurrentControlSet\Services\$s", [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::ChangePermissions)
-            if ($rk) {
-                $targetSddl = if ($bk -and $bk.Services.$s -and $bk.Services.$s.Sddl) { $bk.Services.$s.Sddl } else { $fallbackSddl }
-                $acl = New-Object System.Security.AccessControl.RegistrySecurity
-                $acl.SetSecurityDescriptorSddlForm($targetSddl, [System.Security.AccessControl.AccessControlSections]::Access)
-                $rk.SetAccessControl($acl); $rk.Close()
-            }
-        } catch {}
+        Restore-ServiceAclSafe -SvcName $s -BackupObj $bk
+    }
+
+    if ((-not $bk) -or ($bk.SetPauseByHardBlock -eq $true)) {
+        Clear-PauseSettingsCore
     }
 
     $backupEsc = $script:BackupFile.Replace("'", "''")
     $sysUnblockScript = @"
 `$backupFile = '$backupEsc'
 `$bk = if (Test-Path -LiteralPath `$backupFile) { Get-Content -LiteralPath `$backupFile -Raw | ConvertFrom-Json } else { `$null }
-`$defaults = @{ 'wuauserv'=3; 'UsoSvc'=2; 'WaaSMedicSvc'=3; 'DoSvc'=2; 'uhssvc'=3 }
+`$defaults = @{ 'wuauserv'=3; 'UsoSvc'=2; 'WaaSMedicSvc'=3; 'DoSvc'=3; 'uhssvc'=3 }
 `$defaultWaaSFA = [byte[]](0x84,0x03,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x03,0x00,0x00,0x00,0x14,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0xc0,0xd4,0x01,0x00,0x01,0x00,0x00,0x00,0xe0,0x93,0x04,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00)
 foreach (`$s in `$defaults.Keys) {
     `$p = "HKLM:\SYSTEM\CurrentControlSet\Services\`$s"; if (-not (Test-Path `$p)) { continue }
     try {
-        `$st = if (`$bk -and `$bk.Services.`$s -and `$null -ne `$bk.Services.`$s.Start) { [int]`$bk.Services.`$s.Start } else { `$defaults[`$s] }
+        `$st = if (`$bk -and `$bk.Services.`$s -and `$null -ne `$bk.Services.`$s.Start -and [int]`$bk.Services.`$s.Start -ne 4) { [int]`$bk.Services.`$s.Start } else { `$defaults[`$s] }
+        `$scMode = if (`$st -eq 2) { 'auto' } else { 'demand' }
         Set-ItemProperty -Path `$p -Name 'Start' -Value `$st -Type DWord -Force -ErrorAction Stop
+        & sc.exe config `$s 'start=' `$scMode 2>&1 | Out-Null
         if (`$bk -and `$bk.Services.`$s -and `$bk.Services.`$s.FailureActions) { Set-ItemProperty -Path `$p -Name 'FailureActions' -Value ([byte[]]`$bk.Services.`$s.FailureActions) -Type Binary -Force -ErrorAction SilentlyContinue }
         elseif (`$s -eq 'WaaSMedicSvc') { Set-ItemProperty -Path `$p -Name 'FailureActions' -Value `$defaultWaaSFA -Type Binary -Force -ErrorAction SilentlyContinue }
-        `$log.Add("Service [OK] Dipulihkan: `$s (Start=`$st)")
+        `$log.Add("Service [OK] Dipulihkan (Reg+SCM): `$s (Start=`$st)")
     } catch { `$log.Add("Service [WARN] `$s : " + `$_.Exception.Message) }
 }
 `$tCount = 0
@@ -2817,8 +3017,8 @@ if (`$bk -and `$bk.EnabledTasks -and `$bk.EnabledTasks.Count -gt 0) {
 `$log.Add("Scheduled Tasks diaktifkan kembali: `$tCount task.")
 "@
     foreach ($line in (Invoke-AsSystem $sysUnblockScript)) { Write-UiLog "  $line" }
-    Start-Service -Name 'UsoSvc' -ErrorAction SilentlyContinue
-    Start-Service -Name 'DoSvc'  -ErrorAction SilentlyContinue
+    Ensure-StoreDownloadPipeline -UsoStart 'auto' -RestartQueue -StartWu
+    if (Test-Path "$env:WINDIR\System32\UsoClient.exe") { Start-Process -FilePath "$env:WINDIR\System32\UsoClient.exe" -ArgumentList 'RefreshSettings' -WindowStyle Hidden -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $script:BackupFile) { Remove-Item -LiteralPath $script:BackupFile -Force -ErrorAction SilentlyContinue }
 }
 
@@ -2842,18 +3042,13 @@ $btnSecApply.Add_Click({
         $doCfg = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Config'
         $uxSet = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
 
-        Remove-ItemProperty -Path $auPol -Name 'NoAutoUpdate' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $auPol -Name 'NoAutoUpdate','UseWUServer','UseUpdateClassPolicySource' -ErrorAction SilentlyContinue
         Remove-ItemProperty -Path $doCfg -Name 'DODownloadMode' -ErrorAction SilentlyContinue
-        Remove-ItemProperty -Path $wuPol -Name 'DisableWindowsUpdateAccess' -ErrorAction SilentlyContinue
-        if ((Get-ItemProperty -Path $wuPol -Name 'WUServer' -ErrorAction SilentlyContinue).WUServer -eq 'http://localhost:8080') {
-            Remove-ItemProperty -Path $wuPol -Name 'WUServer','WUStatusServer' -ErrorAction SilentlyContinue
-            Remove-ItemProperty -Path $auPol -Name 'UseWUServer' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $wuPol -Name 'DisableWindowsUpdateAccess','DoNotConnectToWindowsUpdateInternetLocations','DisableDualScan','SetDisableUXWUAccess','SetPolicyDrivenUpdateSourceForFeatureUpdates','SetPolicyDrivenUpdateSourceForQualityUpdates','SetPolicyDrivenUpdateSourceForDriverUpdates','SetPolicyDrivenUpdateSourceForOtherUpdates' -ErrorAction SilentlyContinue
+        $curWs = (Get-ItemProperty -Path $wuPol -Name 'WUServer' -ErrorAction SilentlyContinue).WUServer
+        if ($curWs -match '127\.0\.0\.1|localhost') {
+            Remove-ItemProperty -Path $wuPol -Name 'WUServer','WUStatusServer','UpdateServiceUrlAlternate' -ErrorAction SilentlyContinue
         }
-
-        Set-Service -Name 'BITS' -StartupType Manual -ErrorAction SilentlyContinue
-        Set-Service -Name 'wuauserv' -StartupType Manual -ErrorAction SilentlyContinue
-        Set-Service -Name 'UsoSvc' -StartupType Automatic -ErrorAction SilentlyContinue
-        Start-Service -Name 'UsoSvc' -ErrorAction SilentlyContinue
 
         foreach ($tp in @('\Microsoft\Windows\InstallService\*','\Microsoft\Windows\UpdateOrchestrator\*','\Microsoft\Windows\UpdateAssistant\*','\Microsoft\Windows\WaaSMedic\*','\Microsoft\Windows\WindowsUpdate\*','\Microsoft\WindowsUpdate\*')) {
             Get-ScheduledTask -TaskPath $tp -ErrorAction SilentlyContinue | Enable-ScheduledTask -ErrorAction SilentlyContinue | Out-Null
@@ -2875,8 +3070,9 @@ $btnSecApply.Add_Click({
         Set-ItemProperty -Path $auPol -Name 'AUOptions'         -Value 3 -Type DWord -Force
         Set-ItemProperty -Path $auPol -Name 'AUPowerManagement' -Value 0 -Type DWord -Force
 
+        Ensure-StoreDownloadPipeline -UsoStart 'auto'
         if (Test-Path "$env:WINDIR\System32\UsoClient.exe") { Start-Process -FilePath "$env:WINDIR\System32\UsoClient.exe" -ArgumentList 'RefreshSettings' -WindowStyle Hidden -ErrorAction SilentlyContinue }
-        Write-UiLog "BERHASIL: Security Update Only (CTT WinUtil v26.11.13) aktif!"
+        Write-UiLog "BERHASIL: Security Update Only (CTT WinUtil v26.11.13) aktif! Microsoft Store tetap berjalan normal."
         if ($script:OsEdition -match 'Home|Core') { Write-UiLog "Catatan: Edisi Home/Core umumnya mengabaikan policy deferral & AUOptions (berlaku penuh di Pro/Ent/Edu)." }
     } catch { Write-UiLog "ERROR Apply Security Update: $($_.Exception.Message)" }
     finally { Refresh-AllStatus; Set-AllButtonsEnabled $true }
@@ -2972,11 +3168,8 @@ foreach (`$t in `$targets) {
 "@
     foreach ($line in (Invoke-AsSystem $sysManualScript)) { Write-UiLog "  $line" }
 
-    # Lapis 3: Pastikan service inti sehat untuk cek manual on-demand & muat ulang state UsoSvc
-    Set-Service -Name 'BITS'     -StartupType Manual -ErrorAction SilentlyContinue
-    Set-Service -Name 'wuauserv' -StartupType Manual -ErrorAction SilentlyContinue
-    Start-Service -Name 'UsoSvc' -ErrorAction SilentlyContinue
-    Start-Process -FilePath 'gpupdate.exe' -ArgumentList '/force' -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue
+    # Lapis 3: Pastikan service inti & jalur Microsoft Store sehat (tanpa mengaktifkan auto-update) & muat ulang policy
+    Ensure-StoreDownloadPipeline -UsoStart 'demand' -RestartQueue
     if (Test-Path "$env:WINDIR\System32\UsoClient.exe") { Start-Process -FilePath "$env:WINDIR\System32\UsoClient.exe" -ArgumentList 'RefreshSettings' -WindowStyle Hidden -ErrorAction SilentlyContinue }
     return $endUtc.Substring(0, 10)
 }
@@ -2985,9 +3178,9 @@ $btnPause.Add_Click({
     Set-AllButtonsEnabled $false
     try {
         if (Test-IsHardBlocked) { Write-UiLog "PERINGATAN: Hard Block sedang aktif. Jalankan Unblock dulu."; return }
-        Write-UiLog "=== MENGAKTIFKAN PAUSE 20 TAHUN + MANUAL UPDATE ONLY ==="
+        Write-UiLog "=== MENGAKTIFKAN PAUSE 20 TAHUN + MANUAL UPDATE ONLY (STORE-SAFE) ==="
         $untilDate = Invoke-ManualOnlyCore -AlsoPause20Y
-        Write-UiLog "BERHASIL: Windows Update langsung di-Pause hingga $untilDate + Mode Manual Only aktif."
+        Write-UiLog "BERHASIL: Windows Update langsung di-Pause hingga $untilDate + Mode Manual Only aktif (MS Store tetap lancar)."
         Write-UiLog "Tips: Jika jendela Settings Windows sedang terbuka, tutup lalu buka ulang agar tanggal Pause tampil."
     } catch { Write-UiLog "ERROR Pause: $($_.Exception.Message)" }
     finally { Refresh-AllStatus; Set-AllButtonsEnabled $true }
@@ -3000,7 +3193,7 @@ $btnManualUpd.Add_Click({
         Write-UiLog "=== MENGAKTIFKAN MODE MANUAL UPDATE ONLY (3-LAPIS ANTI BALIK OTOMATIS) ==="
         if (Test-IsPaused) { Clear-PauseSettingsCore; Write-UiLog "Status Pause dilepas agar tombol Check for updates langsung aktif." }
         [void](Invoke-ManualOnlyCore)
-        Write-UiLog "BERHASIL: Manual Update Only aktif (NoAutoUpdate=1 + background scan task OFF)."
+        Write-UiLog "BERHASIL: Manual Update Only aktif (NoAutoUpdate=1 + background scan task OFF + MS Store tetap lancar)."
         Write-UiLog "Windows tidak akan cek/download otomatis; klik 'Check for updates' di Settings kapan pun Anda mau update."
     } catch { Write-UiLog "ERROR Manual Update: $($_.Exception.Message)" }
     finally { Refresh-AllStatus; Set-AllButtonsEnabled $true }
@@ -3022,7 +3215,7 @@ if (Test-Path -LiteralPath $psKey) { Remove-Item -LiteralPath $psKey -Recurse -F
             if (-not (Test-IsHardBlocked)) {
                 [void](Invoke-ManualOnlyCore)
             }
-            Write-UiLog "BERHASIL: Pause dilepas. Mode Manual Only TETAP AKTIF (auto-update tetap mati; klik Resume lagi jika ingin kembali ke Auto normal)."
+            Write-UiLog "BERHASIL: Pause dilepas. Mode Manual Only TETAP AKTIF (auto-update tetap mati & MS Store sehat; klik Resume lagi jika ingin kembali ke Auto normal)."
             return
         }
 
@@ -3064,10 +3257,9 @@ foreach ($t in $targets) {
 $log.Add("Task auto-scan diaktifkan kembali: $en task.")
 '@
             foreach ($line in (Invoke-AsSystem $sysResumeTasks)) { Write-UiLog "  $line" }
-            Start-Service -Name 'UsoSvc' -ErrorAction SilentlyContinue
-            Start-Process -FilePath 'gpupdate.exe' -ArgumentList '/force' -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue
+            Ensure-StoreDownloadPipeline -UsoStart 'auto' -RestartQueue -StartWu
             if (Test-Path "$env:WINDIR\System32\UsoClient.exe") { Start-Process -FilePath "$env:WINDIR\System32\UsoClient.exe" -ArgumentList 'RefreshSettings' -WindowStyle Hidden -ErrorAction SilentlyContinue }
-            Write-UiLog "BERHASIL: Manual Only dinonaktifkan (kembali ke Auto Update normal)."
+            Write-UiLog "BERHASIL: Manual Only dinonaktifkan (kembali ke Auto Update normal & MS Store sehat)."
         } else {
             Write-UiLog "Info: Windows Update sudah dalam mode Auto normal."
         }
@@ -3077,20 +3269,23 @@ $log.Add("Task auto-scan diaktifkan kembali: $en task.")
 })
 
 $btnHardBlock.Add_Click({
-    if ([System.Windows.MessageBox]::Show("HARD BLOCK akan mengunci total Windows Update (Service + ACL + Task SYSTEM + Fake WSUS + IFEO).`n`nDampak: Store, Xbox, Optional Features & Defender WU ikut berhenti sampai di-Unblock.`n`nLanjutkan?", "Konfirmasi Hard Block", 'YesNo', 'Warning') -ne 'Yes') { return }
+    if ([System.Windows.MessageBox]::Show("HARD BLOCK (Store-Safe) akan memblokir total Windows OS Update (Feature, Quality, Driver, OS Upgrade) dengan 5 lapis:`n- WSUS Class Routing (OS->127.0.0.1, Store/Other->Internet)`n- Pause OS Update 20 Tahun (aman untuk Win Home & Pro)`n- Nonaktifkan Scheduled Task WU/USO/WaaSMedic`n- Kunci service self-heal (WaaSMedicSvc/uhssvc) + IFEO Nag Trap`n- Jalur Microsoft Store (wuauserv/DoSvc/BITS/InstallService) TETAP AKTIF agar Store bisa download normal.`n`nLanjutkan?", "Konfirmasi Hard Block (Store-Safe)", 'YesNo', 'Warning') -ne 'Yes') { return }
     Set-AllButtonsEnabled $false
     try {
-        Write-UiLog "=== MEMULAI HARD BLOCK 5-LAYER ==="
+        Write-UiLog "=== MEMULAI HARD BLOCK 5-LAYER (STORE-SAFE) ==="
         if (-not (Test-Path $script:BackupDir)) { New-Item -Path $script:BackupDir -ItemType Directory -Force | Out-Null }
-        foreach ($s in @('wuauserv','UsoSvc','DoSvc','uhssvc')) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue }
+        $wasPaused = Test-IsPaused
+        $setPauseFlag = if (-not $wasPaused) { '$true' } else { '$false' }
+        foreach ($s in @('WaaSMedicSvc','uhssvc')) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue }
         $backupEsc = $script:BackupFile.Replace("'", "''")
         $sysBlockScript = @"
 `$backupFile = '$backupEsc'
-`$svcs = @('wuauserv','UsoSvc','WaaSMedicSvc','DoSvc','uhssvc')
+`$allSvcs = @('wuauserv','UsoSvc','WaaSMedicSvc','DoSvc','uhssvc')
+`$lockSvcs = @('WaaSMedicSvc','uhssvc')
 `$taskPaths = @('\Microsoft\Windows\WindowsUpdate\','\Microsoft\Windows\UpdateOrchestrator\','\Microsoft\Windows\WaaSMedic\')
 if (-not (Test-Path -LiteralPath `$backupFile)) {
-    `$bk = @{ Services = @{}; EnabledTasks = @() }
-    foreach (`$s in `$svcs) {
+    `$bk = @{ Services = @{}; EnabledTasks = @(); SetPauseByHardBlock = $setPauseFlag }
+    foreach (`$s in `$allSvcs) {
         `$p = "HKLM:\SYSTEM\CurrentControlSet\Services\`$s"
         if (Test-Path `$p) { `$props = Get-ItemProperty -Path `$p -ErrorAction SilentlyContinue; `$sddl = (Get-Acl -Path `$p -ErrorAction SilentlyContinue).Sddl; `$fa = if (`$props.FailureActions) { [int[]]`$props.FailureActions } else { `$null }; `$bk.Services[`$s] = @{ Start = `$props.Start; FailureActions = `$fa; Sddl = `$sddl } }
     }
@@ -3098,10 +3293,11 @@ if (-not (Test-Path -LiteralPath `$backupFile)) {
     `$bk | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath `$backupFile -Encoding UTF8
 }
 `$zeroFA = New-Object byte[] 44
-foreach (`$s in `$svcs) {
+foreach (`$s in `$lockSvcs) {
     `$p = "HKLM:\SYSTEM\CurrentControlSet\Services\`$s"; if (-not (Test-Path `$p)) { continue }
     try {
         Set-ItemProperty -Path `$p -Name 'Start' -Value 4 -Type DWord -Force -ErrorAction Stop
+        & sc.exe config `$s 'start=' disabled 2>&1 | Out-Null
         Set-ItemProperty -Path `$p -Name 'FailureActions' -Value `$zeroFA -Type Binary -Force -ErrorAction SilentlyContinue
         `$rk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\CurrentControlSet\Services\`$s", [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::ChangePermissions)
         `$acl = New-Object System.Security.AccessControl.RegistrySecurity; `$acl.SetAccessRuleProtection(`$true, `$false)
@@ -3115,26 +3311,38 @@ foreach (`$s in `$svcs) {
 }
 `$tCount = 0
 foreach (`$tp in `$taskPaths) { Get-ScheduledTask -TaskPath `$tp -ErrorAction SilentlyContinue | ForEach-Object { try { Disable-ScheduledTask -TaskPath `$_.TaskPath -TaskName `$_.TaskName -ErrorAction Stop | Out-Null; `$tCount++ } catch {} } }
-`$log.Add("Scheduled Tasks dinonaktifkan (via SYSTEM): `$tCount task.")
+`$log.Add("Scheduled Tasks OS Update dinonaktifkan (via SYSTEM): `$tCount task.")
 "@
         foreach ($line in (Invoke-AsSystem $sysBlockScript)) { Write-UiLog "  $line" }
 
+        # Layer 3: Fake WSUS + Official ADMX Update Class Routing (OS=WSUS blocked, Other/Store=Internet allowed)
         $wuPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'; $auPol = "$wuPol\AU"
         Ensure-RegKey $wuPol; Ensure-RegKey $auPol
-        Set-ItemProperty -Path $wuPol -Name 'WUServer' -Value 'http://127.0.0.1' -Type String -Force
-        Set-ItemProperty -Path $wuPol -Name 'WUStatusServer' -Value 'http://127.0.0.1' -Type String -Force
-        Set-ItemProperty -Path $wuPol -Name 'UpdateServiceUrlAlternate' -Value 'http://127.0.0.1' -Type String -Force
-        Set-ItemProperty -Path $wuPol -Name 'DoNotConnectToWindowsUpdateInternetLocations' -Value 1 -Type DWord -Force
-        Set-ItemProperty -Path $wuPol -Name 'DisableWindowsUpdateAccess' -Value 1 -Type DWord -Force
-        Set-ItemProperty -Path $wuPol -Name 'SetDisableUXWUAccess' -Value 1 -Type DWord -Force
-        Set-ItemProperty -Path $wuPol -Name 'DisableOSUpgrade' -Value 1 -Type DWord -Force
-        Set-ItemProperty -Path $wuPol -Name 'DisableDualScan' -Value 1 -Type DWord -Force
-        Set-ItemProperty -Path $auPol -Name 'UseWUServer' -Value 1 -Type DWord -Force
-        Set-ItemProperty -Path $auPol -Name 'NoAutoUpdate' -Value 1 -Type DWord -Force
-        Set-ItemProperty -Path $auPol -Name 'NoAutoRebootWithLoggedOnUsers' -Value 1 -Type DWord -Force
-        Set-ItemProperty -Path $auPol -Name 'NoAUShutdownOption' -Value 1 -Type DWord -Force
-        foreach ($exe in $script:IfeoTargets) { $ip = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$exe"; Ensure-RegKey $ip; Set-ItemProperty -Path $ip -Name 'Debugger' -Value 'systray.exe' -Type String -Force }
-        Write-UiLog "=== HARD BLOCK SELESAI! Restart PC 1x agar WaaSMedicSvc berhenti total. ==="
+        Remove-ItemProperty -Path $wuPol -Name 'DoNotConnectToWindowsUpdateInternetLocations','DisableWindowsUpdateAccess','DisableDualScan','SetDisableUXWUAccess' -ErrorAction SilentlyContinue
+        Set-ItemProperty -Path $wuPol -Name 'WUServer'                                   -Value 'http://127.0.0.1' -Type String -Force
+        Set-ItemProperty -Path $wuPol -Name 'WUStatusServer'                             -Value 'http://127.0.0.1' -Type String -Force
+        Set-ItemProperty -Path $wuPol -Name 'UpdateServiceUrlAlternate'                  -Value 'http://127.0.0.1' -Type String -Force
+        Set-ItemProperty -Path $wuPol -Name 'DisableOSUpgrade'                           -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $wuPol -Name 'ExcludeWUDriversInQualityUpdate'            -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $wuPol -Name 'SetPolicyDrivenUpdateSourceForFeatureUpdates' -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $wuPol -Name 'SetPolicyDrivenUpdateSourceForQualityUpdates' -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $wuPol -Name 'SetPolicyDrivenUpdateSourceForDriverUpdates'  -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $wuPol -Name 'SetPolicyDrivenUpdateSourceForOtherUpdates'   -Value 0 -Type DWord -Force
+        Set-ItemProperty -Path $auPol -Name 'UseWUServer'                                -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $auPol -Name 'UseUpdateClassPolicySource'                 -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $auPol -Name 'NoAutoUpdate'                               -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $auPol -Name 'NoAutoRebootWithLoggedOnUsers'              -Value 1 -Type DWord -Force
+        Set-ItemProperty -Path $auPol -Name 'NoAUShutdownOption'                         -Value 1 -Type DWord -Force
+
+        # Layer 4: Pause OS Update 20 Tahun (proteksi tambahan termasuk Windows Home)
+        [void](Set-Pause20YCore)
+
+        # Layer 5: IFEO Trap khusus nag/medic OS Update (TIDAK menyentuh UsoClient/MoUsoCoreWorker)
+        foreach ($exe in $script:HardIfeoTargets) { $ip = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$exe"; Ensure-RegKey $ip; Set-ItemProperty -Path $ip -Name 'Debugger' -Value 'systray.exe' -Type String -Force }
+
+        # Jamin jalur Microsoft Store sehat (wuauserv/DoSvc/BITS/InstallService bebas kunci & aktif)
+        Ensure-StoreDownloadPipeline -UsoStart 'demand' -KeepWsusClassRouting -RestartQueue
+        Write-UiLog "=== HARD BLOCK (STORE-SAFE) SELESAI! Windows OS Update terkunci, Microsoft Store tetap bisa download normal. ==="
     } catch { Write-UiLog "ERROR Hard Block: $($_.Exception.Message)" }
     finally { Refresh-AllStatus; Set-AllButtonsEnabled $true }
 })
@@ -3217,8 +3425,12 @@ $btnFactoryReset.Add_Click({
         if (Test-Path -LiteralPath $doCfg) { Remove-ItemProperty -Path $doCfg -Name 'DODownloadMode' -ErrorAction SilentlyContinue }
         $expPol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
         if ((Get-ItemProperty -Path $expPol -Name 'SettingsPageVisibility' -ErrorAction SilentlyContinue).SettingsPageVisibility -eq 'hide:windowsupdate') { Remove-ItemProperty -Path $expPol -Name 'SettingsPageVisibility' -ErrorAction SilentlyContinue }
-        $storePol = 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore'
-        if (Test-Path -LiteralPath $storePol) { Remove-ItemProperty -Path $storePol -Name 'AutoDownload' -ErrorAction SilentlyContinue; Remove-EmptyRegKey $storePol }
+        foreach ($storePol in @('HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore','HKCU:\SOFTWARE\Policies\Microsoft\WindowsStore')) {
+            if (Test-Path -LiteralPath $storePol) {
+                Remove-ItemProperty -Path $storePol -Name 'AutoDownload','RemoveWindowsStore','DisableStoreApps' -ErrorAction SilentlyContinue
+                Remove-EmptyRegKey $storePol
+            }
+        }
         Clear-PauseSettingsCore
         $uxPath = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
         if (Test-Path $uxPath) { Remove-ItemProperty -Path $uxPath -Name 'ExcludeWUDriversInQualityUpdate','BranchReadinessLevel','DeferFeatureUpdatesPeriodInDays','DeferQualityUpdatesPeriodInDays' -ErrorAction SilentlyContinue }
@@ -3254,8 +3466,7 @@ if (Test-Path -LiteralPath $pmDef) { Remove-ItemProperty -Path $pmDef -Name 'Exc
                 }
             }
         }
-        Start-Process -FilePath 'gpupdate.exe' -ArgumentList '/force' -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue
-        Start-Service -Name 'UsoSvc' -ErrorAction SilentlyContinue; Start-Service -Name 'DoSvc' -ErrorAction SilentlyContinue
+        Ensure-StoreDownloadPipeline -UsoStart 'auto' -RestartQueue -StartWu
         if (Test-Path "$env:WINDIR\System32\UsoClient.exe") { Start-Process -FilePath "$env:WINDIR\System32\UsoClient.exe" -ArgumentList 'RefreshSettings' -WindowStyle Hidden -ErrorAction SilentlyContinue }
         Write-UiLog "=== FACTORY RESET SELESAI! ==="
     } catch { Write-UiLog "ERROR Factory Reset: $($_.Exception.Message)" }
@@ -3421,22 +3632,134 @@ $btnNetReset.Add_Click({
 
 $btnStoreRepair.Add_Click({
     Set-PillBadge $storePill $storeBadge "Repairing..." '#EFF6FF' '#2563EB'
-    Write-UiLog "=== MEMULAI MICROSOFT STORE REPAIR ==="
+    Write-UiLog "=== MEMULAI MICROSOFT STORE REPAIR (FULL DOWNLOAD PIPELINE) ==="
     $worker = {
         param($State)
+        $ErrorActionPreference = 'Continue'
         try {
-            $State.Logs.Enqueue("Membersihkan cache Microsoft Store (WSReset)...")
+            # 1. Buka blokir policy WU/Store pembuat download macet/muter-muter (tetap hormati Hard Block Store-Safe)
+            $State.Logs.Enqueue("[1/5] Memeriksa & membersihkan policy penghambat Microsoft Store...")
+            $wuPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+            $auPol = "$wuPol\AU"
+            if (Test-Path -LiteralPath $wuPol) {
+                Remove-ItemProperty -Path $wuPol -Name 'DoNotConnectToWindowsUpdateInternetLocations','DisableWindowsUpdateAccess','DisableDualScan','SetDisableUXWUAccess' -ErrorAction SilentlyContinue
+                $useWs = (Get-ItemProperty -Path $auPol -Name 'UseWUServer' -ErrorAction SilentlyContinue).UseWUServer
+                if ($useWs -eq 1) {
+                    if (-not (Test-Path -LiteralPath $auPol)) { New-Item -Path $auPol -Force | Out-Null }
+                    Set-ItemProperty -Path $auPol -Name 'UseUpdateClassPolicySource'                 -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+                    Set-ItemProperty -Path $wuPol -Name 'SetPolicyDrivenUpdateSourceForOtherUpdates' -Value 0 -Type DWord -Force -ErrorAction SilentlyContinue
+                    $State.Logs.Enqueue("  Hard Block terdeteksi: rute Store (OtherUpdates=0) diaktifkan agar Store tetap bisa download.")
+                }
+            }
+            $cuWuPol = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\WindowsUpdate'
+            if (Test-Path -LiteralPath $cuWuPol) { Remove-ItemProperty -Path $cuWuPol -Name 'DisableWindowsUpdateAccess' -ErrorAction SilentlyContinue }
+            foreach ($sp in @('HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore','HKCU:\SOFTWARE\Policies\Microsoft\WindowsStore')) {
+                if (Test-Path -LiteralPath $sp) { Remove-ItemProperty -Path $sp -Name 'RemoveWindowsStore','DisableStoreApps' -ErrorAction SilentlyContinue }
+            }
+            foreach ($exe in @('UsoClient.exe','MoUsoCoreWorker.exe')) {
+                $ip = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$exe"
+                if (Test-Path -LiteralPath $ip) { Remove-ItemProperty -Path $ip -Name 'Debugger' -ErrorAction SilentlyContinue }
+            }
+
+            # 2. Buka ACL terkunci (jika sisa Hard Block lama) & pulihkan service wajib Store via SYSTEM
+            $State.Logs.Enqueue("[2/5] Memulihkan service wajib Store (wuauserv, DoSvc, BITS, InstallService, ClipSVC)...")
+            foreach ($s in @('wuauserv','UsoSvc','DoSvc','BITS','InstallService','ClipSVC','CryptSvc','LicenseManager')) {
+                try {
+                    $curAcl = Get-Acl -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$s" -ErrorAction SilentlyContinue
+                    if ($curAcl -and $curAcl.AreAccessRulesProtected) {
+                        $rk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\CurrentControlSet\Services\$s", [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [System.Security.AccessControl.RegistryRights]::ChangePermissions)
+                        if ($rk) {
+                            $acl = New-Object System.Security.AccessControl.RegistrySecurity
+                            $acl.SetSecurityDescriptorSddlForm('D:AI(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)(A;CI;KR;;;AC)', [System.Security.AccessControl.AccessControlSections]::Access)
+                            $acl.SetAccessRuleProtection($false, $false)
+                            $rk.SetAccessControl($acl); $rk.Close()
+                        }
+                    }
+                } catch {}
+            }
+
+            $id       = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+            $tmpPs1   = Join-Path $env:TEMP "wctl_store_$id.ps1"
+            $taskName = "WCTL_StoreFix_$id"
+            $sysBody  = @'
+$ErrorActionPreference = 'Continue'
+$svcCfg = @(
+    @{ Name='wuauserv';       Reg=3; Sc='demand' },
+    @{ Name='DoSvc';          Reg=3; Sc='demand' },
+    @{ Name='BITS';           Reg=3; Sc='demand' },
+    @{ Name='UsoSvc';         Reg=3; Sc='demand' },
+    @{ Name='InstallService'; Reg=3; Sc='demand' },
+    @{ Name='ClipSVC';        Reg=3; Sc='demand' },
+    @{ Name='CryptSvc';       Reg=2; Sc='auto'   },
+    @{ Name='LicenseManager'; Reg=3; Sc='demand' }
+)
+foreach ($it in $svcCfg) {
+    $p = "HKLM:\SYSTEM\CurrentControlSet\Services\$($it.Name)"
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    $cur = (Get-ItemProperty -Path $p -Name 'Start' -ErrorAction SilentlyContinue).Start
+    if ($cur -eq 4 -or ($it.Name -eq 'CryptSvc' -and $cur -ne 2)) {
+        Set-ItemProperty -Path $p -Name 'Start' -Value $it.Reg -Type DWord -Force -ErrorAction SilentlyContinue
+        & sc.exe config $it.Name 'start=' $it.Sc 2>&1 | Out-Null
+    }
+}
+foreach ($rs in @('InstallService','DoSvc','wuauserv','BITS')) { Stop-Service -Name $rs -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Milliseconds 600
+$psKey = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UpdatePolicy\PolicyState'
+if (Test-Path -LiteralPath $psKey) { Remove-Item -LiteralPath $psKey -Recurse -Force -ErrorAction SilentlyContinue }
+try { Delete-DeliveryOptimizationCache -Force -ErrorAction SilentlyContinue | Out-Null } catch {}
+$doDir = Join-Path $env:WINDIR 'SoftwareDistribution\DeliveryOptimization'
+if (Test-Path -LiteralPath $doDir) { Get-ChildItem -LiteralPath $doDir -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }
+Get-ScheduledTask -TaskPath '\Microsoft\Windows\InstallService\' -ErrorAction SilentlyContinue | ForEach-Object {
+    if ($_.State -eq 'Disabled') { try { Enable-ScheduledTask -TaskPath $_.TaskPath -TaskName $_.TaskName -ErrorAction SilentlyContinue | Out-Null } catch {} }
+}
+foreach ($ss in @('CryptSvc','BITS','DoSvc','wuauserv','InstallService')) { Start-Service -Name $ss -ErrorAction SilentlyContinue }
+'@
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($tmpPs1, $sysBody, $utf8NoBom)
+            try {
+                $tr = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$tmpPs1`""
+                & schtasks.exe /Create /TN $taskName /TR $tr /SC ONCE /ST 00:00 /RU "NT AUTHORITY\SYSTEM" /RL HIGHEST /F 2>&1 | Out-Null
+                & schtasks.exe /Run /TN $taskName 2>&1 | Out-Null
+                $deadline = (Get-Date).AddSeconds(25)
+                Start-Sleep -Milliseconds 400
+                while ((Get-Date) -lt $deadline) {
+                    $t = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                    if (-not $t -or $t.State -ne 'Running') { break }
+                    Start-Sleep -Milliseconds 250
+                }
+            } finally {
+                & schtasks.exe /Delete /TN $taskName /F 2>&1 | Out-Null
+                Remove-Item -LiteralPath $tmpPs1 -Force -ErrorAction SilentlyContinue
+            }
+
+            $State.Logs.Enqueue("[3/5] Menyegarkan Group Policy & cache Delivery Optimization...")
+            Start-Process -FilePath 'gpupdate.exe' -ArgumentList '/force' -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue
+
+            $State.Logs.Enqueue("[4/5] Membersihkan cache Microsoft Store (WSReset)...")
+            Stop-Process -Name 'WinStore.App' -Force -ErrorAction SilentlyContinue
             Start-Process -FilePath 'WSReset.exe' -WindowStyle Hidden -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 3; Stop-Process -Name 'WinStore.App' -Force -ErrorAction SilentlyContinue
-            $pkg = Get-AppxPackage -AllUsers 'Microsoft.WindowsStore' -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($pkg -and $pkg.InstallLocation) {
-                Add-AppxPackage -DisableDevelopmentMode -Register (Join-Path $pkg.InstallLocation 'AppXManifest.xml') -ErrorAction SilentlyContinue
-                $State.Logs.Enqueue("BERHASIL: Cache Store dibersihkan & manifest didaftarkan ulang.")
-            } else { $State.Logs.Enqueue("Catatan: Paket Microsoft.WindowsStore tidak ditemukan.") }
+            Start-Sleep -Seconds 3
+            Stop-Process -Name 'WinStore.App' -Force -ErrorAction SilentlyContinue
+
+            $State.Logs.Enqueue("[5/5] Mendaftarkan ulang paket Microsoft Store & StorePurchaseApp...")
+            $regCnt = 0
+            foreach ($pkgName in @('Microsoft.WindowsStore','Microsoft.StorePurchaseApp')) {
+                $pkg = Get-AppxPackage -AllUsers $pkgName -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($pkg -and $pkg.InstallLocation) {
+                    Add-AppxPackage -DisableDevelopmentMode -Register (Join-Path $pkg.InstallLocation 'AppXManifest.xml') -ErrorAction SilentlyContinue
+                    $regCnt++
+                }
+            }
+            if ($regCnt -gt 0) {
+                $State.Logs.Enqueue("BERHASIL: Jalur download Store dipulihkan, DO/Store cache dibersihkan & $regCnt paket didaftarkan ulang.")
+            } else {
+                $State.Logs.Enqueue("Catatan: Service & policy Store dipulihkan, namun paket Microsoft.WindowsStore tidak ditemukan.")
+            }
         } catch { $State.ErrorMsg = $_.Exception.Message } finally { $State.Done = $true }
     }
     Start-BackgroundJob -JobTitle 'Microsoft Store Repair' -WorkerScript $worker -InitialState @{} -OnTick $null -OnComplete {
         param($st)
+        Refresh-AllStatus
         if ($st.ErrorMsg) { Set-PillBadge $storePill $storeBadge "Error" '#FEF2F2' '#DC2626'; Write-UiLog "ERROR Store Repair: $($st.ErrorMsg)" }
         else { Set-PillBadge $storePill $storeBadge "Done" '#ECFDF5' '#059669' }
     }
@@ -3473,16 +3796,22 @@ $btnWuRepair.Add_Click({
     $worker = {
         param($State)
         try {
-            $svcs = @('wuauserv','bits','cryptsvc')
+            $svcs = @('InstallService','DoSvc','UsoSvc','wuauserv','bits','cryptsvc')
             foreach ($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue }
             Start-Sleep -Milliseconds 600
+            try { Delete-DeliveryOptimizationCache -Force -ErrorAction SilentlyContinue | Out-Null } catch {}
             foreach ($dir in @((Join-Path $env:WINDIR 'SoftwareDistribution'),(Join-Path $env:WINDIR 'System32\catroot2'))) {
                 if (Test-Path -LiteralPath $dir) { Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; $State.Logs.Enqueue("Dibersihkan: $dir") }
             }
-            Set-Service -Name 'wuauserv' -StartupType Manual -ErrorAction SilentlyContinue
-            Set-Service -Name 'bits'     -StartupType Manual -ErrorAction SilentlyContinue
-            foreach ($s in $svcs) { Start-Service -Name $s -ErrorAction SilentlyContinue }
-            $State.Logs.Enqueue("BERHASIL: Komponen Windows Update di-reset & service dijalankan kembali.")
+            Set-Service -Name 'wuauserv'       -StartupType Manual -ErrorAction SilentlyContinue
+            Set-Service -Name 'bits'           -StartupType Manual -ErrorAction SilentlyContinue
+            Set-Service -Name 'InstallService' -StartupType Manual -ErrorAction SilentlyContinue
+            & sc.exe config DoSvc 'start=' demand 2>&1 | Out-Null
+            Get-ScheduledTask -TaskPath '\Microsoft\Windows\InstallService\' -ErrorAction SilentlyContinue | ForEach-Object {
+                if ($_.State -eq 'Disabled') { Enable-ScheduledTask -TaskPath $_.TaskPath -TaskName $_.TaskName -ErrorAction SilentlyContinue | Out-Null }
+            }
+            foreach ($s in @('cryptsvc','bits','DoSvc','wuauserv','UsoSvc','InstallService')) { Start-Service -Name $s -ErrorAction SilentlyContinue }
+            $State.Logs.Enqueue("BERHASIL: Komponen Windows Update & Delivery Optimization di-reset serta service dijalankan kembali.")
         } catch { $State.ErrorMsg = $_.Exception.Message } finally { $State.Done = $true }
     }
     Start-BackgroundJob -JobTitle 'Windows Update Repair' -WorkerScript $worker -InitialState @{} -OnTick $null -OnComplete {
